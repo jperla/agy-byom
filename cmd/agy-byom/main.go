@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -1046,12 +1047,26 @@ func danglingRoutingRefs(cfg config.Config) []string {
 		return false
 	}
 
-	var out []string
-	check := func(field, ref string) {
-		if strings.TrimSpace(ref) == "" || resolves(ref) {
-			return
+	// The router matches pool entries only as provider/modelID, so bare IDs and
+	// aliases are dangling there.
+	resolvesFull := func(ref string) bool {
+		pid, id, _ := strings.Cut(strings.TrimSpace(ref), "/")
+		for _, m := range providers[strings.ToLower(pid)].Models {
+			if strings.EqualFold(m.ID, id) {
+				return true
+			}
 		}
+		return false
+	}
+
+	var out []string
+	report := func(field, ref string) {
 		out = append(out, fmt.Sprintf("routing.%s points at %q, which is not a configured provider/model", field, ref))
+	}
+	check := func(field, ref string) {
+		if strings.TrimSpace(ref) != "" && !resolves(ref) {
+			report(field, ref)
+		}
 	}
 	check("defaultModel", cfg.Routing.DefaultModel)
 	check("backgroundModel", cfg.Routing.BackgroundModel)
@@ -1067,6 +1082,20 @@ func danglingRoutingRefs(cfg config.Config) []string {
 	}
 	for i, ref := range cfg.Routing.FallbackOrder {
 		check(fmt.Sprintf("fallbackOrder[%d]", i), ref)
+	}
+	if len(cfg.Routing.FallbackPools) > 0 {
+		poolNames := make([]string, 0, len(cfg.Routing.FallbackPools))
+		for name := range cfg.Routing.FallbackPools {
+			poolNames = append(poolNames, name)
+		}
+		sort.Strings(poolNames)
+		for _, poolName := range poolNames {
+			for i, ref := range cfg.Routing.FallbackPools[poolName].Models {
+				if !resolvesFull(ref) {
+					report(fmt.Sprintf("fallbackPools.%s[%d]", poolName, i), ref)
+				}
+			}
+		}
 	}
 	return out
 }

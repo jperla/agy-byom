@@ -28,7 +28,9 @@ import (
 // opened while the gateway is stopped gets its native models from Google as
 // if agy-byom were not installed. A gateway that crashes or is killed leaves
 // them until it starts again (the Startup launcher starts it at login).
-// AGY_BYOM_NO_USER_ENV=1 or `agy-byom uninstall` takes them out.
+// AGY_BYOM_NO_USER_ENV=1 or `agy-byom uninstall` takes them out. While the
+// gateway that wrote them still answers, a second one (another port or config
+// folder, opted out or not) leaves them alone.
 //
 // They are written even before the first BYOM model exists. Antigravity reads
 // its environment only when it starts, so an Antigravity opened right after
@@ -184,7 +186,8 @@ func syncWindowsUserEnv(base string, install bool) (kept []string, err error) {
 // syncWindowsUserEnvWithBundle points the user environment at base and
 // bundlePath (install=true) or takes out what agy-byom wrote. It returns the
 // variables kept because the user had set them, and writes nothing when no
-// change is needed.
+// change is needed. base is the caller's gateway; "" is an explicit removal
+// (uninstall, --remove).
 func syncWindowsUserEnvWithBundle(base, bundlePath string, install bool) (kept []string, err error) {
 	if os.Getenv("AGY_BYOM_NO_USER_ENV") == "1" {
 		install = false
@@ -192,6 +195,9 @@ func syncWindowsUserEnvWithBundle(base, bundlePath string, install bool) (kept [
 	user, err := readWinEnv(false, winEnvNames())
 	if err != nil {
 		return nil, fmt.Errorf("read user environment: %w", err)
+	}
+	if owned := user[winEnvOwnerVar]; base != "" && owned != "" && owned != base && gatewayAnswers(owned) {
+		return nil, nil // another running gateway's variables
 	}
 	var changes []winEnvChange
 	if install {
@@ -291,6 +297,7 @@ func claimWinEnv(cfg config.Config) (func(), error) {
 }
 
 func claimWinEnvWithBundle(cfg config.Config, bundlePath string) (func(), error) {
-	_, err := syncWindowsUserEnvWithBundle(EndpointBase(cfg), bundlePath, true)
-	return func() { _, _ = syncWindowsUserEnv("", false) }, err
+	base := EndpointBase(cfg)
+	_, err := syncWindowsUserEnvWithBundle(base, bundlePath, true)
+	return func() { _, _ = syncWindowsUserEnv(base, false) }, err
 }

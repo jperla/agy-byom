@@ -64,6 +64,49 @@ func removeLegacyWindowsStartupVBS() {
 	_ = os.Remove(vbsPath)
 }
 
+func hasLegacyWindowsStartupVBS() bool {
+	vbsPath := legacyWindowsStartupVBSPath()
+	if vbsPath == "" {
+		return false
+	}
+	_, err := os.Stat(vbsPath)
+	return err == nil
+}
+
+// MigrateLegacyAutostart moves a Windows autostart made by v1.5.13 and earlier
+// (Startup\agy-byom.vbs) to the HKCU Run key, pointing at binaryPath. It starts
+// nothing; RestartService does that. Without the .vbs, or with a Run value
+// already present, it changes nothing.
+func MigrateLegacyAutostart(binaryPath string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	return migrateLegacyWindowsStartup(binaryPath)
+}
+
+func migrateLegacyWindowsStartup(binaryPath string) error {
+	if !hasLegacyWindowsStartupVBS() {
+		return nil
+	}
+	current, err := readWindowsRunKey()
+	if err != nil || strings.TrimSpace(current) != "" {
+		return err
+	}
+	absBin, err := filepath.Abs(binaryPath)
+	if err != nil {
+		return err
+	}
+	cmdLine, _, err := buildWindowsRunCommand(absBin)
+	if err != nil {
+		return err
+	}
+	if err := writeWindowsRunKey(cmdLine); err != nil {
+		return fmt.Errorf("write HKCU\\%s\\%s: %w", windowsRunKeyPath, windowsRunValueName, err)
+	}
+	removeLegacyWindowsStartupVBS()
+	return nil
+}
+
 // Test seams for Windows autostart and process management.
 var (
 	writeWindowsRunKey        = writeWindowsRunKeyPlatform
@@ -150,7 +193,10 @@ func serviceInstalledForOS(goos string) bool {
 		return err == nil
 	case "windows":
 		val, err := readWindowsRunKey()
-		return err == nil && strings.TrimSpace(val) != ""
+		if err == nil && strings.TrimSpace(val) != "" {
+			return true
+		}
+		return hasLegacyWindowsStartupVBS()
 	default:
 		return false
 	}
